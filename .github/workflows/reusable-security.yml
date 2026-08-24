@@ -1,0 +1,69 @@
+name: Reusable Security Pipeline
+
+on:
+  workflow_call:
+    inputs:
+      python-version:
+        required: false
+        type: string
+        default: '3.11'
+      working-directory:
+        required: false
+        type: string
+        default: '.'
+
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install project dependencies
+        run: |
+          if [ -f requirements.txt ]; then
+            echo "Found requirements.txt — installing with pip"
+            pip install -r requirements.txt
+          elif [ -f pyproject.toml ]; then
+            echo "Found pyproject.toml — installing with Poetry"
+            pip install poetry
+            poetry install --no-interaction --no-root
+          else
+            echo "No requirements.txt or pyproject.toml found — skipping dependency install"
+          fi
+
+      - name: Install security tools
+        run: pip install pip-audit bandit
+
+      - name: Run pip-audit
+        run: |
+          if [ -f requirements.txt ]; then
+            pip-audit -r requirements.txt
+          elif [ -f pyproject.toml ]; then
+            pip-audit
+          else
+            echo "No dependency file found — skipping pip-audit"
+          fi
+
+      - name: Run Bandit
+        if: always()
+        run: bandit -r . -ll -x ./venv,./.venv,./env -f json -o bandit-report.json
+
+      - name: Upload Bandit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-report
+          path: ${{ inputs.working-directory }}/bandit-report.json
+
+      - name: Run gitleaks
+        if: always()
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
